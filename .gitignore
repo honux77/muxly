@@ -5,3 +5,6 @@ dist/
 build/
 *.spec
 .env
+.claude/
+venv/
+*TEMP_MPY_wvf_snd.mp4

@@ -4,9 +4,9 @@ into an MP4 video suitable for YouTube upload (1920x1080, H.264/AAC).
 """
 
 import os
-import tempfile
 
 import numpy as np
+import proglog
 from PIL import Image
 from moviepy.editor import AudioFileClip, ImageClip, concatenate_videoclips
 
@@ -29,6 +29,20 @@ def _prepare_frame(img_path: str) -> np.ndarray:
         return np.array(bg)
 
 
+class _EncodingLogger(proglog.ProgressBarLogger):
+    """proglog logger that forwards ffmpeg frame progress to a callback."""
+
+    def __init__(self, total_duration: float, callback):
+        super().__init__()
+        self._total = total_duration
+        self._cb = callback
+
+    def bars_callback(self, bar, attr, value, old_value=None):
+        if bar == "t" and attr == "index" and self._total > 0:
+            pct = min(100.0, value / self._total * 100)
+            self._cb(pct)
+
+
 class VideoMaker:
     def __init__(
         self,
@@ -37,6 +51,7 @@ class VideoMaker:
         output_file: str,
         min_image_time: int = 5,
         progress_callback=None,
+        encode_progress_callback=None,
         status_callback=None,
         warning_callback=None,
     ):
@@ -45,6 +60,7 @@ class VideoMaker:
         self.output_file = output_file
         self.min_image_time = max(1, min_image_time)
         self._progress = progress_callback or (lambda v: None)
+        self._encode_progress = encode_progress_callback or (lambda v: None)
         self._status = status_callback or (lambda m: None)
         self._warn = warning_callback or (lambda m: None)
 
@@ -94,18 +110,20 @@ class VideoMaker:
 
         self._status("Encoding video — this may take a while...")
         self._progress(78)
+        self._encode_progress(0)
 
+        enc_logger = _EncodingLogger(
+            total_duration=video.duration,
+            callback=self._encode_progress,
+        )
         video.write_videofile(
             self.output_file,
             fps=FPS,
             codec="libx264",
             audio_codec="aac",
             ffmpeg_params=["-crf", "18", "-preset", "medium"],
-            logger=None,
+            logger=enc_logger,
         )
-
-        audio.close()
-        video.close()
-
+        self._encode_progress(100)
         self._progress(100)
         self._status("Done!")
